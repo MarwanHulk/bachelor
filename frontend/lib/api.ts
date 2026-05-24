@@ -3,6 +3,7 @@ export type User = {
   username: string;
   first_name: string;
   last_name: string;
+  email: string;
 };
 
 export type Task = {
@@ -66,6 +67,7 @@ type AuthPayload = {
   password: string;
   first_name?: string;
   last_name?: string;
+  email?: string;
 };
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://127.0.0.1:8000/api';
@@ -176,4 +178,33 @@ export function completeTask(taskId: number, token: string): Promise<TaskComplet
     },
     token
   );
+}
+
+export function setEmail(email: string, token: string): Promise<{ user: User }> {
+  return request<{ user: User }>(
+    '/auth/email/',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    },
+    token
+  );
+}
+
+export function requestPasswordReset(email: string): Promise<{ detail: string }> {
+  return request<{ detail: string }>('/auth/password-reset/request/', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function confirmPasswordReset(
+  uid: string,
+  token: string,
+  newPassword: string
+): Promise<{ detail: string }> {
+  return request<{ detail: string }>('/auth/password-reset/confirm/', {
+    method: 'POST',
+    body: JSON.stringify({ uid, token, new_password: newPassword }),
+  });
 }

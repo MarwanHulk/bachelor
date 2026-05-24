@@ -1,11 +1,11 @@
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 
 from .config import get_settings
-from .engine import WhisperEngine
+from .engine import build_engine
 from .schemas import TranscriptionResponse
 
 app = FastAPI(title=get_settings().app_name)
-engine = WhisperEngine()
+engine = build_engine()
 
 
 @app.get('/health')

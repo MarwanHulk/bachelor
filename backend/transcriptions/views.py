@@ -18,12 +18,16 @@ from rest_framework.response import Response
 from .models import Task, Transcription
 from .serializers import (
     BasicUserSerializer,
+    EmailUpdateSerializer,
     LoginSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
     TaskClarificationSerializer,
     RegisterSerializer,
     TaskSerializer,
     TranscriptionSerializer,
 )
+from .notifications import send_password_reset_email, send_task_assigned_email
 from .services import (
     TaskExtractorServiceError,
     TranscriberServiceError,
@@ -120,6 +124,66 @@ def me_view(request):
     return Response({'user': BasicUserSerializer(request.user).data})
 
 
+@api_view(['POST', 'PATCH'])
+def set_email_view(request):
+    serializer = EmailUpdateSerializer(data=request.data, context={'request': request})
+    serializer.is_valid(raise_exception=True)
+    user = request.user
+    user.email = serializer.validated_data['email']
+    user.save(update_fields=['email'])
+    return Response({'user': BasicUserSerializer(user).data})
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def password_reset_request_view(request):
+    serializer = PasswordResetRequestSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    email = serializer.validated_data['email'].strip().lower()
+    user = User.objects.filter(email__iexact=email, is_active=True).first()
+    if user is not None:
+        send_password_reset_email(user)
+    # Always respond identically so the endpoint cannot be used to enumerate
+    # registered email addresses.
+    return Response(
+        {'detail': 'If an account exists for that email, a reset link has been sent.'}
+    )
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def password_reset_confirm_view(request):
+    from django.contrib.auth.tokens import default_token_generator
+    from django.utils.encoding import force_str
+    from django.utils.http import urlsafe_base64_decode
+
+    serializer = PasswordResetConfirmSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    uid_raw = serializer.validated_data['uid']
+    token = serializer.validated_data['token']
+    new_password = serializer.validated_data['new_password']
+
+    try:
+        user_pk = force_str(urlsafe_base64_decode(uid_raw))
+        user = User.objects.get(pk=user_pk)
+    except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+        return Response(
+            {'detail': 'Invalid reset link.'}, status=status.HTTP_400_BAD_REQUEST
+        )
+
+    if not default_token_generator.check_token(user, token):
+        return Response(
+            {'detail': 'Reset link is invalid or has expired.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    user.set_password(new_password)
+    user.save(update_fields=['password'])
+    # Invalidate existing API tokens so the old session can't be reused.
+    Token.objects.filter(user=user).delete()
+    return Response({'detail': 'Password has been reset.'})
+
+
 @api_view(['GET'])
 def dashboard_view(request):
     transcriptions = (
@@ -202,7 +266,7 @@ class TranscriptionViewSet(viewsets.ModelViewSet):
                     raw_assignee = normalize_username_value(task.get('assignee_username') or '')
                     assigned_user = resolve_assigned_user(raw_assignee)
 
-                    Task.objects.create(
+                    created_task = Task.objects.create(
                         transcription=instance,
                         title=task.get('title', '').strip() or 'Untitled task',
                         description=task.get('description', '').strip(),
@@ -212,6 +276,8 @@ class TranscriptionViewSet(viewsets.ModelViewSet):
                         assigned_from=request.user,
                         due_date=normalize_due_date(task.get('due_date')),
                     )
+                    if assigned_user is not None:
+                        send_task_assigned_email(created_task)
         except TranscriberServiceError as exc:
             instance.status = Transcription.STATUS_FAILED
             instance.error_message = str(exc)
@@ -302,6 +368,8 @@ class TaskViewSet(viewsets.ReadOnlyModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+        previous_assignee_id = task.assigned_to_id
+
         if title is not None:
             task.title = title.strip()
 
@@ -322,6 +390,9 @@ class TaskViewSet(viewsets.ReadOnlyModelViewSet):
 
         task.is_reviewed = True
         task.save()
+
+        if task.assigned_to_id and task.assigned_to_id != previous_assignee_id:
+            send_task_assigned_email(task)
 
         return Response(
             {

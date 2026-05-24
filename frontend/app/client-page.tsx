@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { UploadForm } from '@/components/upload-form';
 import { TaskCountdown } from '@/components/task-countdown';
 import { TranscriptList } from '@/components/transcript-list';
+import { MissingEmailBanner } from '@/components/missing-email-banner';
 import {
   clarifyTask,
   completeTask,
@@ -12,6 +13,7 @@ import {
   login,
   logout,
   register,
+  requestPasswordReset,
   type DashboardData,
   type Task,
   type User,
@@ -20,13 +22,14 @@ import {
 const TOKEN_KEY = 'voice-task-token';
 const PRIORITY_OPTIONS: Array<Task['priority']> = ['low', 'medium', 'high'];
 
-type AuthMode = 'login' | 'register';
+type AuthMode = 'login' | 'register' | 'forgot';
 
 type AuthFormState = {
   username: string;
   password: string;
   first_name: string;
   last_name: string;
+  email: string;
 };
 
 type TranscriptItem = DashboardData['my_voice_messages'][number];
@@ -49,6 +52,7 @@ const initialFormState: AuthFormState = {
   password: '',
   first_name: '',
   last_name: '',
+  email: '',
 };
 
 function formatDueDate(value: string | null) {
@@ -643,10 +647,11 @@ export function ClientPage() {
   const [user, setUser] = useState<User | null>(null);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingReviewPrompts, setPendingReviewPrompts] = useState<ReviewPrompt[]>([]);
-  const [isClarificationDismissed, setIsClarificationDismissed] = useState(false);
+  const [dismissedPromptIds, setDismissedPromptIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     const storedToken = window.localStorage.getItem(TOKEN_KEY);
@@ -664,13 +669,13 @@ export function ClientPage() {
         setUser(currentUser);
         setDashboard(dashboardData);
         setPendingReviewPrompts(createReviewPrompts(dashboardData.my_voice_messages));
-        setIsClarificationDismissed(false);
       } catch {
         window.localStorage.removeItem(TOKEN_KEY);
         setToken('');
         setUser(null);
         setDashboard(null);
         setPendingReviewPrompts([]);
+        setDismissedPromptIds(new Set());
       } finally {
         setIsLoading(false);
       }
@@ -684,7 +689,6 @@ export function ClientPage() {
     setDashboard(dashboardData);
     setUser(dashboardData.user);
     setPendingReviewPrompts(createReviewPrompts(dashboardData.my_voice_messages));
-    setIsClarificationDismissed(false);
   }
 
   function updateField(field: keyof AuthFormState, value: string) {
@@ -694,15 +698,34 @@ export function ClientPage() {
     }));
   }
 
+  function switchAuthMode(mode: AuthMode) {
+    setAuthMode(mode);
+    setAuthError('');
+    setAuthNotice('');
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setIsSubmitting(true);
     setAuthError('');
+    setAuthNotice('');
 
     try {
+      if (authMode === 'forgot') {
+        const trimmedEmail = formState.email.trim();
+        const response = await requestPasswordReset(trimmedEmail);
+        setAuthNotice(
+          response.detail ||
+            'If an account exists for that email, a reset link has been sent.'
+        );
+        setFormState((current) => ({ ...current, email: '' }));
+        return;
+      }
+
       const normalizedPayload = {
         ...formState,
         username: formState.username.trim().toLowerCase(),
+        email: formState.email.trim(),
       };
 
       const response =
@@ -740,7 +763,7 @@ export function ClientPage() {
       setUser(null);
       setDashboard(null);
       setPendingReviewPrompts([]);
-      setIsClarificationDismissed(false);
+      setDismissedPromptIds(new Set());
     }
   }
 
@@ -790,76 +813,130 @@ export function ClientPage() {
               <button
                 className={authMode === 'login' ? 'primaryButton' : 'ghostButton'}
                 type="button"
-                onClick={() => setAuthMode('login')}
+                onClick={() => switchAuthMode('login')}
               >
                 Login
               </button>
               <button
                 className={authMode === 'register' ? 'primaryButton' : 'ghostButton'}
                 type="button"
-                onClick={() => setAuthMode('register')}
+                onClick={() => switchAuthMode('register')}
               >
                 Register
               </button>
             </div>
 
-            <label className="fieldGroup">
-              <span>Username</span>
-              <input
-                className="textInput"
-                value={formState.username}
-                onChange={(event) => updateField('username', event.target.value)}
-                placeholder="saif"
-                required
-              />
-            </label>
-
-            {authMode === 'register' ? (
+            {authMode === 'forgot' ? (
+              <>
+                <p className="muted">
+                  Enter the email you registered with. If we recognise it, we&apos;ll send a
+                  reset link.
+                </p>
+                <label className="fieldGroup">
+                  <span>Email</span>
+                  <input
+                    className="textInput"
+                    type="email"
+                    value={formState.email}
+                    onChange={(event) => updateField('email', event.target.value)}
+                    placeholder="you@example.com"
+                    required
+                  />
+                </label>
+                <button className="primaryButton" type="submit" disabled={isSubmitting}>
+                  {isSubmitting ? 'Sending...' : 'Send reset link'}
+                </button>
+                <button
+                  className="textButton"
+                  type="button"
+                  onClick={() => switchAuthMode('login')}
+                >
+                  Back to login
+                </button>
+              </>
+            ) : (
               <>
                 <label className="fieldGroup">
-                  <span>First name</span>
+                  <span>Username</span>
                   <input
                     className="textInput"
-                    value={formState.first_name}
-                    onChange={(event) => updateField('first_name', event.target.value)}
-                    placeholder="Saif"
+                    value={formState.username}
+                    onChange={(event) => updateField('username', event.target.value)}
+                    placeholder="saif"
+                    required
                   />
                 </label>
+
+                {authMode === 'register' ? (
+                  <>
+                    <label className="fieldGroup">
+                      <span>First name</span>
+                      <input
+                        className="textInput"
+                        value={formState.first_name}
+                        onChange={(event) => updateField('first_name', event.target.value)}
+                        placeholder="Saif"
+                      />
+                    </label>
+                    <label className="fieldGroup">
+                      <span>Last name</span>
+                      <input
+                        className="textInput"
+                        value={formState.last_name}
+                        onChange={(event) => updateField('last_name', event.target.value)}
+                        placeholder="Hefny"
+                      />
+                    </label>
+                    <label className="fieldGroup">
+                      <span>Email</span>
+                      <input
+                        className="textInput"
+                        type="email"
+                        value={formState.email}
+                        onChange={(event) => updateField('email', event.target.value)}
+                        placeholder="you@example.com"
+                        required
+                      />
+                    </label>
+                  </>
+                ) : null}
+
                 <label className="fieldGroup">
-                  <span>Last name</span>
+                  <span>Password</span>
                   <input
                     className="textInput"
-                    value={formState.last_name}
-                    onChange={(event) => updateField('last_name', event.target.value)}
-                    placeholder="Hefny"
+                    type="password"
+                    value={formState.password}
+                    onChange={(event) => updateField('password', event.target.value)}
+                    placeholder="Minimum 8 characters"
+                    required
                   />
                 </label>
+
+                <button className="primaryButton" type="submit" disabled={isSubmitting}>
+                  {isSubmitting
+                    ? authMode === 'register'
+                      ? 'Creating account...'
+                      : 'Signing in...'
+                    : authMode === 'register'
+                      ? 'Create account'
+                      : 'Login'}
+                </button>
+
+                {authMode === 'login' ? (
+                  <button
+                    className="textButton"
+                    type="button"
+                    onClick={() => switchAuthMode('forgot')}
+                  >
+                    Forgot password?
+                  </button>
+                ) : null}
               </>
-            ) : null}
-
-            <label className="fieldGroup">
-              <span>Password</span>
-              <input
-                className="textInput"
-                type="password"
-                value={formState.password}
-                onChange={(event) => updateField('password', event.target.value)}
-                placeholder="Minimum 8 characters"
-                required
-              />
-            </label>
-
-            <button className="primaryButton" type="submit" disabled={isSubmitting}>
-              {isSubmitting
-                ? authMode === 'register'
-                  ? 'Creating account...'
-                  : 'Signing in...'
-                : authMode === 'register'
-                  ? 'Create account'
-                  : 'Login'}
-            </button>
+            )}
 
             {authError ? <p className="errorText">{authError}</p> : null}
+            {authNotice ? <p className="metaText">{authNotice}</p> : null}
           </form>
         </section>
       </main>
@@ -867,11 +944,14 @@ export function ClientPage() {
   }
 
   const activePrompt =
-    isClarificationDismissed || pendingReviewPrompts.length === 0 ? null : pendingReviewPrompts[0];
+    pendingReviewPrompts.find((prompt) => !dismissedPromptIds.has(prompt.id)) ?? null;
 
   return (
     <>
       <main className="pageShell">
+        {!user.email ? (
+          <MissingEmailBanner token={token} onUpdated={(updated) => setUser(updated)} />
+        ) : null}
         <section className="heroSection">
           <div className="heroCopy">
             <p className="eyebrow">Private Workspace</p>
@@ -903,7 +983,14 @@ export function ClientPage() {
           onSaved={async () => {
             await refreshDashboard(token);
           }}
-          onClose={() => setIsClarificationDismissed(true)}
+          onClose={() => {
+            const dismissedId = activePrompt.id;
+            setDismissedPromptIds((prev) => {
+              const next = new Set(prev);
+              next.add(dismissedId);
+              return next;
+            });
+          }}
         />
       ) : null}
     </>

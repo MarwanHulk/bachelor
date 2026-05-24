@@ -38,18 +38,20 @@ export function UploadForm({ token, onUploaded }: UploadFormProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    if (!recordedAudioUrl) return;
+    return () => {
+      URL.revokeObjectURL(recordedAudioUrl);
+    };
+  }, [recordedAudioUrl]);
+
+  useEffect(() => {
     return () => {
       if (timerRef.current !== null) {
         window.clearInterval(timerRef.current);
       }
-
-      if (recordedAudioUrl) {
-        URL.revokeObjectURL(recordedAudioUrl);
-      }
-
       mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
     };
-  }, [recordedAudioUrl]);
+  }, []);
 
   function resetRecordingTimer() {
     if (timerRef.current !== null) {

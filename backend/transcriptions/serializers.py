@@ -6,7 +6,7 @@ from .models import Task, Transcription
 class BasicUserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['id', 'username', 'first_name', 'last_name']
+        fields = ['id', 'username', 'first_name', 'last_name', 'email']
 
 
 class TaskTranscriptionSerializer(serializers.ModelSerializer):
@@ -89,16 +89,23 @@ class TranscriptionSerializer(serializers.ModelSerializer):
 
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
+    email = serializers.EmailField(required=True, allow_blank=False)
 
     class Meta:
         model = User
-        fields = ['id', 'username', 'first_name', 'last_name', 'password']
+        fields = ['id', 'username', 'first_name', 'last_name', 'email', 'password']
 
     def validate_username(self, value: str) -> str:
         normalized_value = value.strip().lower()
         if User.objects.filter(username__iexact=normalized_value).exists():
             raise serializers.ValidationError('A user with this username already exists.')
         return normalized_value
+
+    def validate_email(self, value: str) -> str:
+        normalized = value.strip().lower()
+        if User.objects.filter(email__iexact=normalized).exists():
+            raise serializers.ValidationError('A user with this email already exists.')
+        return normalized
 
     def create(self, validated_data):
         password = validated_data.pop('password')
@@ -111,3 +118,24 @@ class RegisterSerializer(serializers.ModelSerializer):
 class LoginSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField(write_only=True)
+
+
+class EmailUpdateSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=True, allow_blank=False)
+
+    def validate_email(self, value: str) -> str:
+        normalized = value.strip().lower()
+        user = self.context['request'].user
+        if User.objects.filter(email__iexact=normalized).exclude(pk=user.pk).exists():
+            raise serializers.ValidationError('A user with this email already exists.')
+        return normalized
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=True)
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    uid = serializers.CharField(required=True)
+    token = serializers.CharField(required=True)
+    new_password = serializers.CharField(required=True, min_length=8, write_only=True)

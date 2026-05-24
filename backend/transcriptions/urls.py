@@ -8,7 +8,10 @@ from .views import (
     login_view,
     logout_view,
     me_view,
+    password_reset_confirm_view,
+    password_reset_request_view,
     register_view,
+    set_email_view,
 )
 
 router = DefaultRouter()
@@ -20,6 +23,9 @@ urlpatterns = [
     path('auth/login/', login_view),
     path('auth/logout/', logout_view),
     path('auth/me/', me_view),
+    path('auth/email/', set_email_view),
+    path('auth/password-reset/request/', password_reset_request_view),
+    path('auth/password-reset/confirm/', password_reset_confirm_view),
     path('dashboard/', dashboard_view),
 ]
 
